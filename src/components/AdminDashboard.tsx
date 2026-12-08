@@ -4,6 +4,7 @@ import {
   Calendar,
   Check,
   CreditCard,
+  Eye,
   Image as ImageIcon,
   Infinity as InfinityIcon,
   KeyRound,
@@ -84,6 +85,7 @@ interface AdminDashboardProps {
     adminNote?: string
   ) => Promise<void>;
   onDeleteAccount: (account: UserAccount) => Promise<void>;
+  onSpectateAccount?: (account: UserAccount) => void;
 }
 
 type AdminTab = 'accounts' | 'settings';
@@ -209,6 +211,7 @@ export function AdminDashboard({
   onUpdateAccount,
   onDenyAccount,
   onDeleteAccount,
+  onSpectateAccount,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('accounts');
   const [filter, setFilter] = useState<AccountFilter>('all');
@@ -1010,6 +1013,19 @@ export function AdminDashboard({
                             >
                               <InfinityIcon className="w-3.5 h-3.5" />
                               Permanente
+                            </button>
+                          )}
+
+                          {onSpectateAccount && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => onSpectateAccount(acc)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-2 sm:py-1.5 rounded-lg text-xs font-semibold border border-indigo-500/35 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/15 transition-colors whitespace-nowrap"
+                              title="Inspeccionar el espacio de este cliente en modo espectador (invisible para el cliente)"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              <span>Ver sesión</span>
                             </button>
                           )}
 

@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   CreditCard,
+  HelpCircle,
   LogIn,
   LogOut,
   RotateCcw,
@@ -32,6 +33,8 @@ interface BrandSelectorProps {
   onSignOut: () => void;
   planSummary?: string | null;
   onOpenRenewal?: () => void;
+  onOpenTour?: () => void;
+  isSpectator?: boolean;
 }
 
 export function BrandSelector({
@@ -49,6 +52,8 @@ export function BrandSelector({
   onSignOut,
   planSummary = null,
   onOpenRenewal,
+  onOpenTour,
+  isSpectator = false,
 }: BrandSelectorProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -185,30 +190,47 @@ export function BrandSelector({
               className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-indigo-600 dark:text-indigo-400 hover:bg-indigo-500/10 transition-colors"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              Agregar, renombrar o quitar marcas
+              {isSpectator ? 'Ver marcas de esta cuenta' : 'Agregar, renombrar o quitar marcas'}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onOpenClearModal();
-                setOpen(false);
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Borrar contenido de prueba
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                onResetDemo();
-                setOpen(false);
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Restaurar piezas iniciales
-            </button>
+            {onOpenTour && (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenTour();
+                  setOpen(false);
+                }}
+                className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
+                <span>Tutorial y guía del estudio</span>
+              </button>
+            )}
+            {!isSpectator && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenClearModal();
+                    setOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Borrar contenido de prueba
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetDemo();
+                    setOpen(false);
+                  }}
+                  className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-[11px] font-medium text-slate-500 dark:text-zinc-400 hover:text-slate-900 dark:hover:text-zinc-100 hover:bg-slate-50 dark:hover:bg-zinc-800/50 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Restaurar piezas iniciales
+                </button>
+              </>
+            )}
           </div>
 
           <div className="mt-1.5 pt-1.5 border-t border-slate-100 dark:border-zinc-800 space-y-1">

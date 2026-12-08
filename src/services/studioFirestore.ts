@@ -243,17 +243,26 @@ function buildPostFirestorePayload(
   return payload;
 }
 
-export interface LocalWorkspaceSeed {
-  brands: Brand[];
-  posts: ContentPost[];
-  hasLocalPostsOverride: boolean;
+export const DEMO_POST_IDS = new Set(INITIAL_POSTS.map((p) => p.id));
+export const DEMO_BRAND_IDS = new Set(BRANDS.map((b) => b.id));
+
+export interface WorkspaceSeedOptions {
+  isClient?: boolean;
+  businessName?: string;
+  brands?: Brand[];
+  posts?: ContentPost[];
+  hasLocalPostsOverride?: boolean;
 }
+
+export type LocalWorkspaceSeed = WorkspaceSeedOptions;
 
 export async function ensureWorkspaceAndSeed(
   uid: string,
   displayName: string,
-  localSeed?: LocalWorkspaceSeed
+  options?: WorkspaceSeedOptions
 ): Promise<void> {
+  const isClient = Boolean(options?.isClient);
+  const businessName = (options?.businessName || '').trim();
   let isNewWorkspace = false;
   const userPath = `users/${uid}`;
   try {
@@ -272,10 +281,6 @@ export async function ensureWorkspaceAndSeed(
     handleFirestoreError(error, OperationType.WRITE, userPath);
   }
 
-  const brandsToSeed =
-    localSeed && localSeed.brands.length > 0 ? localSeed.brands : BRANDS;
-  const seededBrandIds = new Set(brandsToSeed.map((b) => b.id));
-
   const brandsPath = `users/${uid}/brands`;
   try {
     const brandsQuery = query(
@@ -283,28 +288,72 @@ export async function ensureWorkspaceAndSeed(
       where('ownerId', '==', uid)
     );
     const brandSnap = await getDocs(brandsQuery);
-    if (brandSnap.empty) {
-      const batch = writeBatch(db);
-      brandsToSeed.forEach((b) => {
-        const ref = doc(db, 'users', uid, 'brands', b.id);
-        batch.set(ref, buildBrandFirestorePayload(b, uid, true));
-      });
-      await batch.commit();
+
+    if (isClient) {
+      const cleanName = businessName || displayName || 'Mi Marca';
+      const cleanBrand: Brand = {
+        id: `brand-${uid.slice(0, 8)}`,
+        name: cleanName,
+        badge: cleanName.slice(0, 2).toUpperCase(),
+        accent: '#4f46e5',
+        accentLight: '#eef2ff',
+        description: 'Espacio de creación y proyectos',
+        handle: cleanName.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mimarca',
+        category: 'Marca / Negocio',
+        website: '',
+        avatarUrl: '',
+        verified: false,
+        igPostsOverride: '',
+        igFollowers: '0',
+        igFollowing: '0',
+        showStoryRing: true,
+        ttFollowing: '0',
+        ttFollowers: '0',
+        ttLikes: '0',
+        ttShowPinned: true,
+        highlights: [],
+      };
+
+      if (brandSnap.empty) {
+        const batch = writeBatch(db);
+        const ref = doc(db, 'users', uid, 'brands', cleanBrand.id);
+        batch.set(ref, buildBrandFirestorePayload(cleanBrand, uid, true));
+        await batch.commit();
+      } else {
+        // If client only has the auto-seeded demo template brands, replace them with their clean brand
+        const allAreDemo =
+          brandSnap.docs.length > 0 &&
+          brandSnap.docs.every((d) => DEMO_BRAND_IDS.has(d.id));
+        if (allAreDemo) {
+          const batch = writeBatch(db);
+          brandSnap.docs.forEach((d) => batch.delete(d.ref));
+          batch.set(
+            doc(db, 'users', uid, 'brands', cleanBrand.id),
+            buildBrandFirestorePayload(cleanBrand, uid, true)
+          );
+          await batch.commit();
+        }
+      }
+    } else {
+      // Admin account: seed default brands if empty
+      if (brandSnap.empty) {
+        const brandsToSeed =
+          options && options.brands && options.brands.length > 0
+            ? options.brands
+            : BRANDS;
+        const batch = writeBatch(db);
+        brandsToSeed.forEach((b) => {
+          const ref = doc(db, 'users', uid, 'brands', b.id);
+          batch.set(ref, buildBrandFirestorePayload(b, uid, true));
+        });
+        await batch.commit();
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, brandsPath);
   }
 
-  // Only seed posts when the cloud workspace is created for the very first time
-  if (!isNewWorkspace) return;
-
-  const postsToSeed =
-    localSeed && localSeed.hasLocalPostsOverride
-      ? localSeed.posts.filter((p) => seededBrandIds.has(p.brandId))
-      : INITIAL_POSTS.filter((p) => seededBrandIds.has(p.brandId));
-
-  if (postsToSeed.length === 0) return;
-
+  // Handle posts
   const postsPath = `users/${uid}/posts`;
   try {
     const postsQuery = query(
@@ -312,11 +361,34 @@ export async function ensureWorkspaceAndSeed(
       where('ownerId', '==', uid)
     );
     const postSnap = await getDocs(postsQuery);
+
+    if (isClient) {
+      // Clients must start completely from 0: delete any demo template posts
+      const demoPostDocs = postSnap.docs.filter((d) => DEMO_POST_IDS.has(d.id));
+      if (demoPostDocs.length > 0) {
+        await commitInChunks(
+          demoPostDocs.map((d) => d.id),
+          (batch, postId) => {
+            batch.delete(doc(db, 'users', uid, 'posts', postId));
+          }
+        );
+      }
+      return;
+    }
+
+    // Admin account: seed initial posts only on workspace creation
+    if (!isNewWorkspace) return;
     if (postSnap.empty) {
-      await commitInChunks(postsToSeed, (batch, p) => {
-        const ref = doc(db, 'users', uid, 'posts', p.id);
-        batch.set(ref, buildPostFirestorePayload(p, uid, true));
-      });
+      const postsToSeed =
+        options && options.hasLocalPostsOverride && options.posts
+          ? options.posts
+          : INITIAL_POSTS;
+      if (postsToSeed.length > 0) {
+        await commitInChunks(postsToSeed, (batch, p) => {
+          const ref = doc(db, 'users', uid, 'posts', p.id);
+          batch.set(ref, buildPostFirestorePayload(p, uid, true));
+        });
+      }
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, postsPath);

@@ -7,8 +7,11 @@ import {
   signOut,
 } from 'firebase/auth';
 import {
+  ArrowLeft,
   Calendar,
   CreditCard,
+  Eye,
+  HelpCircle,
   Kanban,
   LayoutGrid,
   LogOut,
@@ -41,6 +44,7 @@ import {
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { PWAStatusBanner } from './components/PWAStatusBanner';
 import { ProfileEditorModal } from './components/ProfileEditorModal';
+import { OnboardingTourModal } from './components/OnboardingTourModal';
 import { RenewalModal } from './components/RenewalModal';
 import { useRealtimeNotifications } from './hooks/useRealtimeNotifications';
 import {
@@ -71,6 +75,7 @@ import {
   verifyAdminPin,
 } from './services/accessFirestore';
 import {
+  DEMO_BRAND_IDS,
   createBrandInFirestore,
   createPostInFirestore,
   deleteBrandAndPostsInFirestore,
@@ -200,8 +205,11 @@ export default function App() {
   const [adminModeOpen, setAdminModeOpen] = useState<boolean>(false);
   const [enteredStudioAsAdmin, setEnteredStudioAsAdmin] =
     useState<boolean>(false);
+  const [spectatingAccount, setSpectatingAccount] =
+    useState<UserAccount | null>(null);
   const [pendingAdminIntent, setPendingAdminIntent] = useState<boolean>(false);
   const [renewalModalOpen, setRenewalModalOpen] = useState<boolean>(false);
+  const [showTourModal, setShowTourModal] = useState<boolean>(false);
   const [nowTick, setNowTick] = useState<number>(() => Date.now());
 
   // Synchronous refs so React 19 batched state updaters never lose cloud writes
@@ -292,6 +300,7 @@ export default function App() {
         setAdminPinModalOpen(false);
         setAdminModeOpen(false);
         setEnteredStudioAsAdmin(false);
+        setSpectatingAccount(null);
         setAccessChecked(true);
         setCloudLoaded(false);
       }
@@ -431,6 +440,57 @@ export default function App() {
     ).length;
   }, [isAdmin, allAccounts, nowTick]);
 
+  // For clients (non-admin), ensure any demo template posts are completely purged from local state
+  useEffect(() => {
+    if (user && !isAdmin) {
+      setPosts((curr) => {
+        const cleaned = curr.filter((p) => !DEMO_POST_IDS.has(p.id));
+        return cleaned.length !== curr.length ? cleaned : curr;
+      });
+      try {
+        const raw = localStorage.getItem(STORAGE_POSTS_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            const cleaned = parsed.filter(
+              (p: { id?: string }) => typeof p?.id === 'string' && !DEMO_POST_IDS.has(p.id)
+            );
+            if (cleaned.length !== parsed.length) {
+              localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(cleaned));
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }, [user?.uid, isAdmin]);
+
+  // Auto-launch onboarding tour for first-time users entering the studio
+  useEffect(() => {
+    if (!user || !hasActiveStudioAccess || spectatingAccount) return;
+    const tourKey = `omni_tour_completed_${user.uid}`;
+    try {
+      const done = localStorage.getItem(tourKey);
+      if (!done) {
+        setShowTourModal(true);
+      }
+    } catch {
+      // ignore
+    }
+  }, [user?.uid, hasActiveStudioAccess, spectatingAccount]);
+
+  const handleCloseTour = () => {
+    setShowTourModal(false);
+    if (user) {
+      try {
+        localStorage.setItem(`omni_tour_completed_${user.uid}`, 'true');
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   // Only load/sync workspace data when the user has verified active access or is admin
   useEffect(() => {
     if (!authReady || !user || !hasActiveStudioAccess) {
@@ -451,6 +511,52 @@ export default function App() {
 
     setCloudLoaded(false);
 
+    // If spectating a client's account, subscribe directly to their Firestore brands and posts.
+    // Client data is strictly read-only and never seeded or overwritten.
+    if (spectatingAccount) {
+      const spectatorTargetUid = spectatingAccount.uid;
+      unsubBrands = subscribeToBrands(
+        spectatorTargetUid,
+        (remoteBrands) => {
+          brandsRef.current = remoteBrands;
+          setBrands(remoteBrands);
+          if (remoteBrands.length > 0) {
+            setSelectedBrandId((curr) =>
+              remoteBrands.some((b) => b.id === curr) ? curr : remoteBrands[0].id
+            );
+          }
+          brandsReady = true;
+          markReadyIfBoth();
+        },
+        (err) => {
+          console.error('Spectator brand sync error:', err);
+          brandsReady = true;
+          markReadyIfBoth();
+        }
+      );
+
+      unsubPosts = subscribeToPosts(
+        spectatorTargetUid,
+        (remotePosts) => {
+          postsRef.current = remotePosts;
+          setPosts(remotePosts);
+          postsReady = true;
+          markReadyIfBoth();
+        },
+        (err) => {
+          console.error('Spectator post sync error:', err);
+          postsReady = true;
+          markReadyIfBoth();
+        }
+      );
+
+      return () => {
+        cancelled = true;
+        unsubBrands?.();
+        unsubPosts?.();
+      };
+    }
+
     let hasLocalPostsOverride = false;
     try {
       hasLocalPostsOverride = localStorage.getItem(STORAGE_POSTS_KEY) !== null;
@@ -459,6 +565,8 @@ export default function App() {
     }
 
     ensureWorkspaceAndSeed(user.uid, user.displayName || 'Usuario', {
+      isClient: !isAdmin,
+      businessName: userAccount?.businessName || '',
       brands: brandsRef.current,
       posts: postsRef.current,
       hasLocalPostsOverride,
@@ -473,6 +581,12 @@ export default function App() {
             );
             brandsRef.current = merged;
             setBrands(merged);
+            if (
+              merged.length > 0 &&
+              !merged.some((b) => b.id === selectedBrandId)
+            ) {
+              setSelectedBrandId(merged[0].id);
+            }
             brandsReady = true;
             markReadyIfBoth();
           },
@@ -485,7 +599,10 @@ export default function App() {
         unsubPosts = subscribeToPosts(
           user.uid,
           (remotePosts) => {
-            const merged = remotePosts.map(
+            const filteredPosts = !isAdmin
+              ? remotePosts.filter((p) => !DEMO_POST_IDS.has(p.id))
+              : remotePosts;
+            const merged = filteredPosts.map(
               (p) => pendingPostSaves.current[p.id] || p
             );
             postsRef.current = merged;
@@ -514,7 +631,7 @@ export default function App() {
     // real-time onSnapshot listeners already keep data synced without redundant reads.
     const FOREGROUND_REFRESH_COOLDOWN_MS = 5 * 60_000;
     const handleForegroundRefresh = () => {
-      if (document.visibilityState === 'hidden' || cancelled) return;
+      if (document.visibilityState === 'hidden' || cancelled || spectatingAccount) return;
       const now = Date.now();
       if (now - lastServerRefreshRef.current < FOREGROUND_REFRESH_COOLDOWN_MS) {
         return;
@@ -551,7 +668,7 @@ export default function App() {
       unsubBrands?.();
       unsubPosts?.();
     };
-  }, [authReady, user, hasActiveStudioAccess]);
+  }, [authReady, user, hasActiveStudioAccess, spectatingAccount?.uid]);
 
   // Keep selectedBrandId valid whenever brands change (locally or remotely)
   useEffect(() => {
@@ -573,24 +690,27 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
+    if (spectatingAccount) return;
     try {
       localStorage.setItem(STORAGE_POSTS_KEY, JSON.stringify(posts));
     } catch {
       // Ignore storage quota errors when large media is attached
     }
-  }, [posts]);
+  }, [posts, spectatingAccount]);
 
   useEffect(() => {
+    if (spectatingAccount) return;
     try {
       localStorage.setItem(STORAGE_BRANDS_KEY, JSON.stringify(brands));
     } catch {
       // Ignore storage quota errors when large avatar images are attached
     }
-  }, [brands]);
+  }, [brands, spectatingAccount]);
 
   // Cross-tab live updates for localStorage edits
   useEffect(() => {
     const handleStorage = (e: StorageEvent) => {
+      if (spectatingAccount) return;
       if (e.key === STORAGE_POSTS_KEY && e.newValue !== null) {
         try {
           const parsed = JSON.parse(e.newValue);
@@ -616,11 +736,12 @@ export default function App() {
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, []);
+  }, [spectatingAccount]);
 
   // Flush any pending cloud updates immediately when leaving or backgrounding the app
   useEffect(() => {
     const flushPending = () => {
+      if (spectatingAccount) return;
       const activeUser = userRef.current;
       if (!activeUser) return;
       Object.entries(pendingPostSaves.current).forEach(([postId, snapshot]) => {
@@ -716,9 +837,17 @@ export default function App() {
   };
 
   const handleLockAdmin = () => {
+    setSpectatingAccount(null);
+    setSelectedPostId(null);
     setAdminPinUnlocked(false);
     setAdminModeOpen(false);
     setEnteredStudioAsAdmin(false);
+  };
+
+  const handleExitSpectator = () => {
+    setSpectatingAccount(null);
+    setSelectedPostId(null);
+    setAdminModeOpen(true);
   };
 
   const handleReauthenticateForPinReset = async (): Promise<boolean> => {
@@ -733,11 +862,13 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setSpectatingAccount(null);
+    setSelectedPostId(null);
     setAuthBusy(true);
     try {
       // Flush any pending cloud saves before signing out
       const activeUser = userRef.current;
-      if (activeUser) {
+      if (activeUser && !spectatingAccount) {
         const flushes: Promise<unknown>[] = [];
         Object.entries(pendingPostSaves.current).forEach(([postId, snapshot]) => {
           if (postSyncTimers.current[postId]) {
@@ -882,6 +1013,7 @@ export default function App() {
     date?: string;
     platform?: Platform;
   } = {}) => {
+    if (spectatingAccount) return;
     const brandItems = postsRef.current.filter(
       (p) => p.brandId === selectedBrandId
     );
@@ -937,6 +1069,7 @@ export default function App() {
   };
 
   const updatePost = (postId: string, patch: Partial<ContentPost>) => {
+    if (spectatingAccount) return;
     const existing = postsRef.current.find((p) => p.id === postId);
     if (!existing) return;
 
@@ -967,6 +1100,7 @@ export default function App() {
   };
 
   const deletePost = (postId: string) => {
+    if (spectatingAccount) return;
     const nextPosts = postsRef.current.filter((p) => p.id !== postId);
     postsRef.current = nextPosts;
     setPosts(nextPosts);
@@ -986,6 +1120,7 @@ export default function App() {
   };
 
   const clearDemoOnly = () => {
+    if (spectatingAccount) return;
     const idsToDelete = postsRef.current
       .filter((p) => DEMO_POST_IDS.has(p.id))
       .map((p) => p.id);
@@ -1014,6 +1149,7 @@ export default function App() {
   };
 
   const clearCurrentBrandPosts = () => {
+    if (spectatingAccount) return;
     const idsToDelete = postsRef.current
       .filter((p) => p.brandId === selectedBrandId)
       .map((p) => p.id);
@@ -1045,6 +1181,7 @@ export default function App() {
   };
 
   const reorderFeed = (orderedIds: string[]) => {
+    if (spectatingAccount) return;
     const nextPosts = postsRef.current.map((p) => {
       const idx = orderedIds.indexOf(p.id);
       return idx !== -1 ? { ...p, feedOrder: idx } : p;
@@ -1060,6 +1197,7 @@ export default function App() {
   };
 
   const createBrand = (newBrand: Brand) => {
+    if (spectatingAccount) return;
     const nextBrands = [...brandsRef.current, newBrand];
     brandsRef.current = nextBrands;
     setBrands(nextBrands);
@@ -1074,6 +1212,7 @@ export default function App() {
   };
 
   const updateBrand = (brandId: BrandId, patch: Partial<Brand>) => {
+    if (spectatingAccount) return;
     const existing = brandsRef.current.find((b) => b.id === brandId);
     if (!existing) return;
 
@@ -1104,6 +1243,7 @@ export default function App() {
   };
 
   const deleteBrand = (brandId: BrandId) => {
+    if (spectatingAccount) return;
     if (brandsRef.current.length <= 1) return;
 
     const nextBrands = brandsRef.current.filter((b) => b.id !== brandId);
@@ -1148,6 +1288,7 @@ export default function App() {
   };
 
   const resetBrand = (brandId: BrandId) => {
+    if (spectatingAccount) return;
     const defaultBrand = BRANDS.find((b) => b.id === brandId);
     const existing = brandsRef.current.find((b) => b.id === brandId);
     if (!existing) return;
@@ -1186,6 +1327,7 @@ export default function App() {
   };
 
   const resetDemo = () => {
+    if (spectatingAccount) return;
     const existingBrandIds = brandsRef.current.map((b) => b.id);
     const existingPostIds = postsRef.current.map((p) => p.id);
     postsRef.current = INITIAL_POSTS;
@@ -1301,6 +1443,12 @@ export default function App() {
             onUpdateAccount={adminUpdateAccount}
             onDenyAccount={adminDenyAccount}
             onDeleteAccount={adminDeleteAccount}
+            onSpectateAccount={(acc) => {
+              setSpectatingAccount(acc);
+              setSelectedPostId(null);
+              setAdminModeOpen(false);
+              setEnteredStudioAsAdmin(true);
+            }}
           />
         </main>
         <NotificationCenter
@@ -1419,8 +1567,42 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900 dark:bg-zinc-950 dark:text-zinc-100">
+      {/* Top Spectator Mode Banner (Invisible to client) */}
+      {spectatingAccount && (
+        <div className="bg-indigo-950 text-indigo-100 border-b border-indigo-700/60 shadow-md sticky top-0 z-40">
+          <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 font-semibold uppercase tracking-wider text-[11px] shrink-0">
+                <Eye className="w-3.5 h-3.5 text-indigo-300" />
+                Modo Espectador Invisible
+              </span>
+              <div className="truncate">
+                <span className="font-semibold text-white">
+                  {spectatingAccount.businessName ||
+                    spectatingAccount.displayName ||
+                    spectatingAccount.email}
+                </span>
+                <span className="text-indigo-300/80 ml-1.5 hidden sm:inline">
+                  ({spectatingAccount.email}) · Espacio en solo lectura (el cliente no es notificado)
+                </span>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleExitSpectator}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-white text-indigo-950 hover:bg-indigo-50 transition-colors shadow-xs"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Volver al Panel Admin</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 pt-safe border-b border-slate-200 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md">
+      <header className={`sticky ${spectatingAccount ? 'top-10' : 'top-0'} z-30 pt-safe border-b border-slate-200 dark:border-zinc-800/90 bg-white/95 dark:bg-zinc-950/95 backdrop-blur-md`}>
         <div className="max-w-[1600px] mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
           {/* Zone 1: Wordmark + Active Brand + Desktop Manage Brands */}
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1 md:flex-initial">
@@ -1449,8 +1631,18 @@ export default function App() {
               onOpenBrandManager={() => setBrandManagerOpen(true)}
               onResetDemo={resetDemo}
               onOpenClearModal={() => setClearModalOpen(true)}
+              onOpenTour={() => setShowTourModal(true)}
               accountUser={
-                user
+                spectatingAccount
+                  ? {
+                      displayName:
+                        spectatingAccount.businessName ||
+                        spectatingAccount.displayName ||
+                        'Cliente',
+                      email: spectatingAccount.email,
+                      photoURL: null,
+                    }
+                  : user
                   ? {
                       displayName: user.displayName,
                       email: user.email,
@@ -1462,10 +1654,17 @@ export default function App() {
               authBusy={authBusy}
               onSignIn={handleSignIn}
               onSignOut={handleSignOut}
-              planSummary={userPlanSummary}
-              onOpenRenewal={
-                isPermanentUser ? undefined : () => setRenewalModalOpen(true)
+              planSummary={
+                spectatingAccount
+                  ? `Cliente: ${spectatingAccount.email}`
+                  : userPlanSummary
               }
+              onOpenRenewal={
+                isPermanentUser || spectatingAccount
+                  ? undefined
+                  : () => setRenewalModalOpen(true)
+              }
+              isSpectator={Boolean(spectatingAccount)}
             />
 
             <button
@@ -1554,6 +1753,17 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => setShowTourModal(true)}
+              title="Abrir tutorial y guía interactiva"
+              aria-label="Abrir tutorial y guía interactiva"
+              className="inline-flex items-center justify-center gap-1.5 min-w-[38px] min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-indigo-500/30 bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-500/20 transition-colors whitespace-nowrap shrink-0"
+            >
+              <HelpCircle className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-indigo-600 dark:text-indigo-400" />
+              <span className="hidden sm:inline">Guía</span>
+            </button>
+
+            <button
+              type="button"
               disabled={authBusy}
               onClick={handleSignOut}
               title="Cerrar sesión y volver al Lobby"
@@ -1564,20 +1774,22 @@ export default function App() {
               <span className="hidden sm:inline">Cerrar sesión</span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => createPost({ status: 'estrategia' })}
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Nueva Pieza</span>
-            </button>
+            {!spectatingAccount && (
+              <button
+                type="button"
+                onClick={() => createPost({ status: 'estrategia' })}
+                className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500/60"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nueva Pieza</span>
+              </button>
+            )}
           </div>
         </div>
       </header>
 
       {/* Renewal Reminder Banner when trial or monthly subscription is expiring soon */}
-      {showExpiringSoonBanner && (
+      {showExpiringSoonBanner && !spectatingAccount && (
         <div className="border-b border-amber-500/25 bg-amber-500/10">
           <div className="max-w-[1600px] mx-auto px-3 sm:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <p className="text-amber-900 dark:text-amber-200">
@@ -1676,7 +1888,7 @@ export default function App() {
               <span>{publishedCount} publicadas</span>
             </div>
 
-            {(demoPostsCount > 0 || allCurrentBrandPosts.length > 0) && (
+            {(demoPostsCount > 0 || allCurrentBrandPosts.length > 0) && !spectatingAccount && (
               <button
                 type="button"
                 onClick={() => setClearModalOpen(true)}
@@ -1843,14 +2055,16 @@ export default function App() {
             <span>Feed</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => createPost({ status: 'estrategia' })}
-            className="flex flex-col items-center justify-center gap-1 h-12 rounded-xl text-[11px] font-semibold text-white bg-indigo-600 active:bg-indigo-500 mx-1 shadow-xs transition-colors"
-          >
-            <Plus className="w-5 h-5" />
-            <span>Nueva</span>
-          </button>
+          {!spectatingAccount && (
+            <button
+              type="button"
+              onClick={() => createPost({ status: 'estrategia' })}
+              className="flex flex-col items-center justify-center gap-1 h-12 rounded-xl text-[11px] font-semibold text-white bg-indigo-600 active:bg-indigo-500 mx-1 shadow-xs transition-colors"
+            >
+              <Plus className="w-5 h-5" />
+              <span>Nueva</span>
+            </button>
+          )}
         </div>
       </nav>
 
@@ -1860,6 +2074,7 @@ export default function App() {
         onClose={() => setSelectedPostId(null)}
         onUpdatePost={updatePost}
         onDeletePost={deletePost}
+        readOnly={Boolean(spectatingAccount)}
       />
 
       {/* Social Feed Profile Editor Modal */}
@@ -1909,6 +2124,17 @@ export default function App() {
           if (!user) return;
           await submitSubscriptionRequest(user.uid, userAccount, data);
         }}
+      />
+
+      {/* Interactive Onboarding Tour / Guide Modal */}
+      <OnboardingTourModal
+        open={showTourModal}
+        onClose={handleCloseTour}
+        onStartCreating={() => {
+          handleCloseTour();
+          createPost({ status: 'estrategia' });
+        }}
+        brandName={currentBrand.name}
       />
 
       {/* Real-time Admin & Client Notifications */}

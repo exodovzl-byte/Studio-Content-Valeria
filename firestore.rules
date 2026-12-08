@@ -468,13 +468,13 @@ service cloud.firestore {
     // ==================== USER WORKSPACE ====================
     match /users/{userId} {
       allow get: if isValidId(userId) && (
-        isBootstrapAdmin() || (
+        isAdmin() || (
           isOwner(userId)
           && (resource == null || existing().ownerId == request.auth.uid)
           && hasActiveAccess(userId)
         )
       );
-      allow list: if isBootstrapAdmin();
+      allow list: if isAdmin();
 
       allow create: if isValidId(userId)
         && isOwner(userId)
@@ -504,14 +504,21 @@ service cloud.firestore {
       match /brands/{brandId} {
         allow get: if isValidId(userId)
           && isValidId(brandId)
-          && isOwner(userId)
-          && (resource == null || existing().ownerId == request.auth.uid)
-          && hasActiveAccess(userId)
-          && workspaceExists(userId);
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && (resource == null || existing().ownerId == request.auth.uid)
+              && hasActiveAccess(userId)
+              && workspaceExists(userId)
+            )
+          );
 
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isOwner(userId) && existing().ownerId == request.auth.uid)
+            || isAdmin()
+          );
 
         allow create: if isValidId(userId)
           && isValidId(brandId)
@@ -569,14 +576,21 @@ service cloud.firestore {
       match /posts/{postId} {
         allow get: if isValidId(userId)
           && isValidId(postId)
-          && isOwner(userId)
-          && (resource == null || existing().ownerId == request.auth.uid)
-          && hasActiveAccess(userId)
-          && workspaceExists(userId);
+          && (
+            isAdmin()
+            || (
+              isOwner(userId)
+              && (resource == null || existing().ownerId == request.auth.uid)
+              && hasActiveAccess(userId)
+              && workspaceExists(userId)
+            )
+          );
 
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && existing().ownerId == request.auth.uid;
+          && (
+            (isOwner(userId) && existing().ownerId == request.auth.uid)
+            || isAdmin()
+          );
 
         allow create: if isValidId(userId)
           && isValidId(postId)

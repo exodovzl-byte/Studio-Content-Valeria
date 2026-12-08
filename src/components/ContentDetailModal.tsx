@@ -42,6 +42,7 @@ interface ContentDetailModalProps {
   onClose: () => void;
   onUpdatePost: (postId: string, patch: Partial<ContentPost>) => void;
   onDeletePost: (postId: string) => void;
+  readOnly?: boolean;
 }
 
 function revokeIfBlobUrl(url: string | undefined) {
@@ -59,6 +60,7 @@ export function ContentDetailModal({
   onClose,
   onUpdatePost,
   onDeletePost,
+  readOnly = false,
 }: ContentDetailModalProps) {
   const [newTaskText, setNewTaskText] = useState('');
   const [commentAuthor, setCommentAuthor] = useState<Assignee>('Andrés');
@@ -95,10 +97,12 @@ export function ContentDetailModal({
     field: K,
     value: ContentPost[K]
   ) => {
+    if (readOnly) return;
     onUpdatePost(post.id, { [field]: value });
   };
 
   const handleFileUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    if (readOnly) return;
     const rawFiles = Array.from(e.target.files || []);
     e.target.value = '';
     if (!rawFiles.length) return;
@@ -222,6 +226,7 @@ export function ContentDetailModal({
   };
 
   const handleSelectVideoThumbnail = (mediaId: string, dataUrl: string) => {
+    if (readOnly) return;
     const nextMedia = (post.mediaItems || []).map((item) =>
       item.id === mediaId ? { ...item, thumbnailUrl: dataUrl } : item
     );
@@ -233,6 +238,7 @@ export function ContentDetailModal({
   };
 
   const removeMedia = (mediaId: string) => {
+    if (readOnly) return;
     const removed = (post.mediaItems || []).find((m) => m.id === mediaId);
     if (removed) {
       revokeIfBlobUrl(removed.url);
@@ -263,11 +269,12 @@ export function ContentDetailModal({
   };
 
   const setAsCover = (url: string) => {
-    if (!url) return;
+    if (readOnly || !url) return;
     onUpdatePost(post.id, { coverUrl: url });
   };
 
   const handleDeleteCurrentPost = () => {
+    if (readOnly) return;
     (post.mediaItems || []).forEach((item) => revokeIfBlobUrl(item.url));
     onDeletePost(post.id);
     onClose();
@@ -275,7 +282,7 @@ export function ContentDetailModal({
 
   const addChecklistItem = (e: FormEvent) => {
     e.preventDefault();
-    if (!newTaskText.trim()) return;
+    if (readOnly || !newTaskText.trim()) return;
     const item = {
       id: `chk-${Date.now()}`,
       text: newTaskText.trim(),
@@ -286,6 +293,7 @@ export function ContentDetailModal({
   };
 
   const toggleChecklistItem = (itemId: string) => {
+    if (readOnly) return;
     const updated = (post.checklist || []).map((i) =>
       i.id === itemId ? { ...i, done: !i.done } : i
     );
@@ -293,13 +301,14 @@ export function ContentDetailModal({
   };
 
   const deleteChecklistItem = (itemId: string) => {
+    if (readOnly) return;
     const updated = (post.checklist || []).filter((i) => i.id !== itemId);
     onUpdatePost(post.id, { checklist: updated });
   };
 
   const addComment = (e: FormEvent) => {
     e.preventDefault();
-    if (!commentText.trim()) return;
+    if (readOnly || !commentText.trim()) return;
     const newComment = {
       id: `cmt-${Date.now()}`,
       author: commentAuthor,
@@ -354,10 +363,16 @@ export function ContentDetailModal({
             <input
               type="text"
               value={post.title}
+              readOnly={readOnly}
               onChange={(e) => handleField('title', e.target.value)}
               aria-label="Título de la pieza"
               className="w-full min-w-0 bg-transparent text-sm sm:text-base font-semibold text-slate-900 dark:text-zinc-100 focus:outline-none focus:bg-slate-100/70 dark:focus:bg-zinc-800/70 px-2 py-1.5 rounded-lg"
             />
+            {readOnly && (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 shrink-0 whitespace-nowrap">
+                Modo Espectador · Solo lectura
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
@@ -380,15 +395,17 @@ export function ContentDetailModal({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={handleDeleteCurrentPost}
-              className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors"
-              title="Eliminar pieza"
-              aria-label="Eliminar pieza"
-            >
-              <Trash2 className="w-4 h-4" />
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={handleDeleteCurrentPost}
+                className="inline-flex items-center justify-center min-w-[38px] min-h-[38px] p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 transition-colors"
+                title="Eliminar pieza"
+                aria-label="Eliminar pieza"
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -415,18 +432,20 @@ export function ContentDetailModal({
                     Multimedia de referencia
                   </span>
                   <p className="text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5">
-                    Videos hasta {MAX_VIDEO_SIZE_MB} MB (elige el fotograma de miniatura) · Imágenes hasta {MAX_IMAGE_SIZE_MB} MB
+                    Videos hasta {MAX_VIDEO_SIZE_MB} MB (fotograma de miniatura) · Imágenes hasta {MAX_IMAGE_SIZE_MB} MB
                   </p>
                 </div>
-                <button
-                  type="button"
-                  disabled={processingUpload}
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  {processingUpload ? 'Procesando...' : 'Subir archivo'}
-                </button>
+                {!readOnly && (
+                  <button
+                    type="button"
+                    disabled={processingUpload}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium px-3 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    {processingUpload ? 'Procesando...' : 'Subir archivo'}
+                  </button>
+                )}
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -528,37 +547,39 @@ export function ContentDetailModal({
                         />
                       )}
 
-                      <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                        {hasLiveVideoStream && (
+                      {!readOnly && (
+                        <div className="absolute top-1.5 right-1.5 flex items-center gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                          {hasLiveVideoStream && (
+                            <button
+                              type="button"
+                              onClick={() => setPickerTargetId(item.id)}
+                              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-indigo-600/95 text-white hover:bg-indigo-500 text-[10px] font-semibold shadow-sm"
+                              title="Elegir fotograma del video como portada / miniatura"
+                            >
+                              <Film className="w-3 h-3" />
+                              <span>Miniatura</span>
+                            </button>
+                          )}
+                          {visualCoverCandidate && !isCover && (
+                            <button
+                              type="button"
+                              onClick={() => setAsCover(visualCoverCandidate)}
+                              className="p-1.5 sm:p-1 rounded-md bg-black/75 text-white hover:bg-indigo-600"
+                              title="Usar como portada del feed"
+                            >
+                              <Star className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setPickerTargetId(item.id)}
-                            className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md bg-indigo-600/95 text-white hover:bg-indigo-500 text-[10px] font-semibold shadow-sm"
-                            title="Elegir fotograma del video como portada / miniatura"
+                            onClick={() => removeMedia(item.id)}
+                            className="p-1.5 sm:p-1 rounded-md bg-black/75 text-white hover:bg-rose-600"
+                            title="Quitar archivo"
                           >
-                            <Film className="w-3 h-3" />
-                            <span>Miniatura</span>
+                            <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                           </button>
-                        )}
-                        {visualCoverCandidate && !isCover && (
-                          <button
-                            type="button"
-                            onClick={() => setAsCover(visualCoverCandidate)}
-                            className="p-1.5 sm:p-1 rounded-md bg-black/75 text-white hover:bg-indigo-600"
-                            title="Usar como portada del feed"
-                          >
-                            <Star className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => removeMedia(item.id)}
-                          className="p-1.5 sm:p-1 rounded-md bg-black/75 text-white hover:bg-rose-600"
-                          title="Quitar archivo"
-                        >
-                          <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-                        </button>
-                      </div>
+                        </div>
+                      )}
 
                       <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent p-1.5 text-[10px] text-white truncate pointer-events-none">
                         {isCover ? 'Portada · ' : ''}
@@ -573,14 +594,20 @@ export function ContentDetailModal({
 
                 {!post.coverUrl &&
                   (!post.mediaItems || post.mediaItems.length === 0) && (
-                    <button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="col-span-2 sm:col-span-3 py-7 rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 flex flex-col items-center justify-center text-xs text-slate-500 dark:text-zinc-400 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
-                    >
-                      <UploadCloud className="w-5 h-5 mb-1.5" />
-                      Sube artes finales, fotos o clips (máx. {MAX_VIDEO_SIZE_MB} MB por video)
-                    </button>
+                    readOnly ? (
+                      <div className="col-span-2 sm:col-span-3 py-6 rounded-lg border border-dashed border-slate-200 dark:border-zinc-800 flex flex-col items-center justify-center text-xs text-slate-400 dark:text-zinc-500">
+                        Sin archivos multimedia adjuntos
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => fileInputRef.current?.click()}
+                        className="col-span-2 sm:col-span-3 py-7 rounded-lg border border-dashed border-slate-300 dark:border-zinc-700 flex flex-col items-center justify-center text-xs text-slate-500 dark:text-zinc-400 hover:border-indigo-500 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+                      >
+                        <UploadCloud className="w-5 h-5 mb-1.5" />
+                        Sube artes finales, fotos o clips (máx. {MAX_VIDEO_SIZE_MB} MB por video)
+                      </button>
+                    )
                   )}
               </div>
             </div>
@@ -597,6 +624,7 @@ export function ContentDetailModal({
               </div>
               <textarea
                 rows={4}
+                readOnly={readOnly}
                 value={post.caption || ''}
                 onChange={(e) => handleField('caption', e.target.value)}
                 placeholder="Escribe el copy principal de la publicación..."
@@ -612,6 +640,7 @@ export function ContentDetailModal({
                 </label>
                 <textarea
                   rows={2}
+                  readOnly={readOnly}
                   value={post.cta || ''}
                   onChange={(e) => handleField('cta', e.target.value)}
                   placeholder="Ej. Comenta 'DROP' o visita el link..."
@@ -624,6 +653,7 @@ export function ContentDetailModal({
                 </label>
                 <textarea
                   rows={2}
+                  readOnly={readOnly}
                   value={post.hashtags || ''}
                   onChange={(e) => handleField('hashtags', e.target.value)}
                   placeholder="#Tag1 #Tag2 #Tag3"
@@ -639,6 +669,7 @@ export function ContentDetailModal({
               </label>
               <textarea
                 rows={2}
+                readOnly={readOnly}
                 value={post.internalNotes || ''}
                 onChange={(e) => handleField('internalNotes', e.target.value)}
                 placeholder="Especificaciones técnicas, referencias de color, tiempos..."
@@ -657,10 +688,11 @@ export function ContentDetailModal({
                 </label>
                 <select
                   value={post.status}
+                  disabled={readOnly}
                   onChange={(e) =>
                     handleField('status', e.target.value as KanbanStatus)
                   }
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   {KANBAN_COLUMNS.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -676,10 +708,11 @@ export function ContentDetailModal({
                 </label>
                 <select
                   value={post.platform}
+                  disabled={readOnly}
                   onChange={(e) =>
                     handleField('platform', e.target.value as Platform)
                   }
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   {PLATFORMS.map((p) => (
                     <option key={p} value={p}>
@@ -695,10 +728,11 @@ export function ContentDetailModal({
                 </label>
                 <select
                   value={post.contentType}
+                  disabled={readOnly}
                   onChange={(e) =>
                     handleField('contentType', e.target.value as ContentType)
                   }
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   {CONTENT_TYPES.map((t) => (
                     <option key={t} value={t}>
@@ -714,10 +748,11 @@ export function ContentDetailModal({
                 </label>
                 <select
                   value={post.assignee}
+                  disabled={readOnly}
                   onChange={(e) =>
                     handleField('assignee', e.target.value as Assignee)
                   }
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-medium disabled:opacity-75 disabled:cursor-not-allowed"
                 >
                   {ASSIGNEES.map((a) => (
                     <option key={a} value={a}>
@@ -734,8 +769,9 @@ export function ContentDetailModal({
                 <input
                   type="date"
                   value={post.date || ''}
+                  disabled={readOnly}
                   onChange={(e) => handleField('date', e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-mono tabular-nums"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-mono tabular-nums disabled:opacity-75 disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -746,8 +782,9 @@ export function ContentDetailModal({
                 <input
                   type="time"
                   value={post.time || '18:00'}
+                  disabled={readOnly}
                   onChange={(e) => handleField('time', e.target.value)}
-                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-mono tabular-nums"
+                  className="w-full rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 font-mono tabular-nums disabled:opacity-75 disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -778,12 +815,13 @@ export function ContentDetailModal({
                     key={item.id}
                     className="flex items-center justify-between gap-2 text-xs bg-white dark:bg-zinc-900 px-2.5 py-1.5 rounded-lg border border-slate-200/80 dark:border-zinc-800"
                   >
-                    <label className="flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                    <label className={`flex items-center gap-2 flex-1 min-w-0 ${readOnly ? 'cursor-default' : 'cursor-pointer'}`}>
                       <input
                         type="checkbox"
                         checked={item.done}
+                        disabled={readOnly}
                         onChange={() => toggleChecklistItem(item.id)}
-                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-70 disabled:cursor-not-allowed"
                       />
                       <span
                         className={
@@ -795,33 +833,37 @@ export function ContentDetailModal({
                         {item.text}
                       </span>
                     </label>
-                    <button
-                      type="button"
-                      onClick={() => deleteChecklistItem(item.id)}
-                      className="text-slate-400 hover:text-rose-500 shrink-0"
-                      aria-label="Eliminar subtarea"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        onClick={() => deleteChecklistItem(item.id)}
+                        className="text-slate-400 hover:text-rose-500 shrink-0"
+                        aria-label="Eliminar subtarea"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 ))}
               </div>
 
-              <form onSubmit={addChecklistItem} className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={newTaskText}
-                  onChange={(e) => setNewTaskText(e.target.value)}
-                  placeholder="Nueva subtarea..."
-                  className="flex-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
-                />
-                <button
-                  type="submit"
-                  className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-medium hover:opacity-90 whitespace-nowrap shrink-0"
-                >
-                  Añadir
-                </button>
-              </form>
+              {!readOnly && (
+                <form onSubmit={addChecklistItem} className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={newTaskText}
+                    onChange={(e) => setNewTaskText(e.target.value)}
+                    placeholder="Nueva subtarea..."
+                    className="flex-1 rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3 py-1.5 rounded-lg bg-slate-900 dark:bg-white text-white dark:text-zinc-950 text-xs font-medium hover:opacity-90 whitespace-nowrap shrink-0"
+                  >
+                    Añadir
+                  </button>
+                </form>
+              )}
             </div>
 
             {/* Team Comments */}
@@ -856,38 +898,40 @@ export function ContentDetailModal({
                 )}
               </div>
 
-              <form
-                onSubmit={addComment}
-                className="flex flex-wrap sm:flex-nowrap gap-2 sm:gap-1.5"
-              >
-                <select
-                  value={commentAuthor}
-                  onChange={(e) =>
-                    setCommentAuthor(e.target.value as Assignee)
-                  }
-                  aria-label="Autor del comentario"
-                  className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-2 sm:py-1.5 text-xs font-medium shrink-0"
+              {!readOnly && (
+                <form
+                  onSubmit={addComment}
+                  className="flex flex-wrap sm:flex-nowrap gap-2 sm:gap-1.5"
                 >
-                  {ASSIGNEES.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
-                <input
-                  type="text"
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Escribir nota..."
-                  className="flex-1 min-w-[140px] rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-2 sm:py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium whitespace-nowrap shrink-0"
-                >
-                  Enviar
-                </button>
-              </form>
+                  <select
+                    value={commentAuthor}
+                    onChange={(e) =>
+                      setCommentAuthor(e.target.value as Assignee)
+                    }
+                    aria-label="Autor del comentario"
+                    className="rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-2 sm:py-1.5 text-xs font-medium shrink-0"
+                  >
+                    {ASSIGNEES.map((a) => (
+                      <option key={a} value={a}>
+                        {a}
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="text"
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Escribir nota..."
+                    className="flex-1 min-w-[140px] rounded-lg border border-slate-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-slate-900 dark:text-zinc-100 px-2.5 py-2 sm:py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                  />
+                  <button
+                    type="submit"
+                    className="px-3.5 py-2 sm:py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium whitespace-nowrap shrink-0"
+                  >
+                    Enviar
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         </div>

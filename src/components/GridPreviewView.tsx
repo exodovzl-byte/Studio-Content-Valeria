@@ -444,7 +444,20 @@ export function GridPreviewView({
             {/* IG Flush 3-Column 4:5 Grid */}
             {visiblePosts.length === 0 ? (
               <div className="py-14 px-6 text-center text-xs text-slate-400 dark:text-zinc-500">
-                No hay publicaciones en esta pestaña.
+                <p className="font-semibold text-slate-700 dark:text-zinc-200 text-sm mb-1">
+                  Tu feed de Instagram está listo
+                </p>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4 max-w-xs mx-auto">
+                  Comienza desde cero agregando tu primera publicación, reel o carrusel para ver la simulación en cuadrícula 4:5.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onQuickCreateForPlatform('Instagram')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Crear publicación para Instagram</span>
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-3 gap-[2px] bg-slate-200/70 dark:bg-zinc-900">
@@ -776,7 +789,20 @@ export function GridPreviewView({
             {/* TikTok Flush 3-Column Vertical Video Grid */}
             {visiblePosts.length === 0 ? (
               <div className="py-14 px-6 text-center text-xs text-slate-400 dark:text-zinc-500">
-                No hay videos en esta pestaña.
+                <p className="font-semibold text-slate-700 dark:text-zinc-200 text-sm mb-1">
+                  Tu galería de TikTok está lista
+                </p>
+                <p className="text-xs text-slate-500 dark:text-zinc-400 mb-4 max-w-xs mx-auto">
+                  Sube tu primer video en formato vertical 9:16 y selecciona el fotograma de portada.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onQuickCreateForPlatform('TikTok')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-500 text-white transition-colors shadow-xs"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Crear video para TikTok</span>
+                </button>
               </div>
             ) : (
               <div className="grid grid-cols-3 gap-[2px] bg-slate-200/70 dark:bg-zinc-900">
